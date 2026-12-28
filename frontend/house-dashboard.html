@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>House Owner Dashboard — Bola Yaazoo</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/js/map.js"></script>
+</head>
+<body>
+  <div id="navbar" class="navbar"></div>
+
+  <div class="container">
+    <h1 style="margin-bottom:20px;">House Owner Dashboard</h1>
+    <div id="alert"></div>
+
+    <div class="card" style="border-left:4px solid var(--danger);">
+      <h2>Danger Zone</h2>
+      <p style="color:var(--muted);font-size:.9rem;margin-bottom:14px;">
+        Deleting your account is permanent. Admin must approve first. Your house, collections, and payments will be removed.
+      </p>
+      <div id="deleteStatus"></div>
+      <button class="btn btn-danger" id="deleteAccountBtn" onclick="requestDeleteAccount()">
+        🗑️ Request Account Deletion
+      </button>
+    </div>
+
+    <div class="card">
+      <h2>Your House</h2>
+      <div id="house"><div class="empty">Loading...</div></div>
+    </div>
+
+    <div class="card" style="text-align:center;">
+      <h2>Request Bola Collection</h2>
+      <p style="color:var(--muted);margin-bottom:16px;">
+        Tap the button below when your bola is ready — we'll send a collector.
+      </p>
+      <button id="requestBtn" class="btn btn-accent" style="font-size:1.05rem;padding:16px 32px;">
+        🛺 My Bola Is Ready — Come And Collect
+      </button>
+      <p id="reqHint" style="font-size:.85rem;color:var(--muted);margin-top:12px;"></p>
+    </div>
+
+    <div class="card" id="activeCard" style="display:none;">
+      <h2>Active Request</h2>
+      <div id="activeContent"></div>
+      <div id="mapWrap" style="display:none;margin-top:16px;">
+        <div id="map" style="height:340px;border-radius:12px;"></div>
+        <div id="mapInfo" style="margin-top:10px;font-size:.95rem;font-weight:600;color:var(--primary);"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🔁 Recurring Collection Schedule</h2>
+      <p style="color:var(--muted);font-size:.9rem;margin-bottom:12px;">
+        Choose days that a request should be auto-created for you.
+      </p>
+      <div id="scheduleDays" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+        <button class="btn btn-ghost btn-sm day-btn" data-d="mon">Mon</button>
+        <button class="btn btn-ghost btn-sm day-btn" data-d="tue">Tue</button>
+        <button class="btn btn-ghost btn-sm day-btn" data-d="wed">Wed</button>
+        <button class="btn btn-ghost btn-sm day-btn" data-d="thu">Thu</button>
+        <button class="btn btn-ghost btn-sm day-btn" data-d="fri">Fri</button>
+        <button class="btn btn-ghost btn-sm day-btn" data-d="sat">Sat</button>
+        <button class="btn btn-ghost btn-sm day-btn" data-d="sun">Sun</button>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" id="saveSchedule">Save Schedule</button>
+        <button class="btn btn-danger btn-sm" id="clearSchedule">Remove Schedule</button>
+      </div>
+      <p id="scheduleStatus" style="margin-top:10px;color:var(--muted);font-size:.9rem;"></p>
+    </div>
+
+    <div class="card" id="rateCard" style="display:none;">
+      <h2>Rate Your Last Collector</h2>
+      <p style="color:var(--muted);margin-bottom:12px;">Collection done ✅ — how was it?</p>
+      <div id="rateStars" style="font-size:2rem;letter-spacing:6px;cursor:pointer;margin-bottom:10px;">
+        <span data-s="1">☆</span><span data-s="2">☆</span><span data-s="3">☆</span><span data-s="4">☆</span><span data-s="5">☆</span>
+      </div>
+      <div class="form-group">
+        <textarea id="rateComment" rows="2" placeholder="Optional comment"></textarea>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" id="submitRating">Submit Rating</button>
+        <button class="btn btn-ghost btn-sm" id="payBtn">💵 Pay for this collection</button>
+        <button class="btn btn-danger btn-sm" id="reportCollectorBtn">🚩 Report collector</button>
+      </div>
+    </div>
+
+    <div id="reportModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100;padding:20px;overflow:auto;">
+      <div class="card" style="max-width:480px;margin:60px auto;">
+        <h2>Report Collector</h2>
+        <div id="reportAlert"></div>
+        <form id="reportForm" enctype="multipart/form-data">
+          <div class="form-group" style="margin-bottom:12px;">
+            <label>Reason *</label>
+            <select name="type" required>
+              <option value="no_show">Did not come after accepting</option>
+              <option value="extra_money">Demanded extra money</option>
+              <option value="rude">Was rude</option>
+              <option value="incomplete">Did not collect all bola</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:12px;">
+            <label>Details *</label>
+            <textarea name="reason" rows="3" required></textarea>
+          </div>
+          <div class="form-group" style="margin-bottom:12px;">
+            <label>Photo evidence (optional)</label>
+            <input type="file" name="photo" accept="image/*" />
+          </div>
+          <div style="display:flex;gap:10px;">
+            <button type="submit" class="btn btn-danger btn-sm">Send Report</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="closeReport()">Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Recent History</h2>
+      <div id="history"><div class="empty">Loading...</div></div>
+    </div>
+
+    <div class="card">
+      <h2>💵 Payments</h2>
+      <div id="payments"><div class="empty">Loading...</div></div>
+    </div>
+  </div>
+
+  <div class="footer">Design by <strong>BootCode Hub</strong></div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    const user = requireAuth(["house_owner"]);
+    if (user) renderNavbar(user);
+
+    const alertEl = document.getElementById("alert");
+    const requestBtn = document.getElementById("requestBtn");
+    const reqHint = document.getElementById("reqHint");
+
+    let map = null, houseMarker = null, collectorMarker = null;
+    let houseLatLng = null;
+    let activeRequest = null;
+
+    const STATUS_LABEL = {
+      waiting: "WAITING — Bola Ready",
+      on_the_way: "ON THE WAY",
+      collected: "COLLECTED",
+      missed: "MISSED",
+    };
+    const STATUS_BADGE = {
+      waiting: "badge-waiting",
+      on_the_way: "badge-on-the-way",
+      collected: "badge-collected",
+      missed: "badge-missed",
+    };
+
+    function getPosition() {
+      return new Promise((resolve) => {
+        if (!navigator.geolocation) return resolve(null);
+        navigator.geolocation.getCurrentPosition(
+          (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+          () => resolve(null),
+          { timeout: 5000, maximumAge: 60000 }
+        );
+      });
+    }
+
+    requestBtn.addEventListener("click", async () => {
+      requestBtn.disabled = true;
+      reqHint.textContent = "Getting your location...";
+      try {
+        const pos = await getPosition();
+        const body = pos ? { lat: pos.lat, lng: pos.lng } : {};
+        await apiFetch("/collections/request", { method: "POST", body });
+        showAlert(alertEl, "success", "✅ Request sent! A collector will accept shortly.");
+        refresh();
+      } catch (e) {
+        showAlert(alertEl, "error", e.message);
+      } finally {
+        requestBtn.disabled = false;
+        reqHint.textContent = "";
+      }
+    });
+
+    // --- map ---
+    function ensureMap(lat, lng) {
+      if (!map) {
+        map = BYMap.create("map", [lat, lng], 15);
+      }
+      if (!houseMarker) {
+        houseMarker = L.marker([lat, lng], { icon: BYMap.houseIcon() }).addTo(map).bindPopup("Your House");
+      }
+      if (!collectorMarker) {
+        collectorMarker = L.marker([lat, lng], { icon: BYMap.tricycleIcon() }).addTo(map).bindPopup("Collector");
+        collectorMarker.setOpacity(0);
+      }
+    }
+
+    async function refreshCollectorOnMap() {
+      if (!activeRequest || activeRequest.status !== "on_the_way") {
+        if (collectorMarker) collectorMarker.setOpacity(0);
+        document.getElementById("mapWrap").style.display = "none";
+        return;
+      }
+      try {
+        const ping = await apiFetch("/tracking/my-collector");
+        if (!ping) return;
+        if (houseLatLng == null) return;
+        ensureMap(houseLatLng.lat, houseLatLng.lng);
+        collectorMarker.setLatLng([ping.lat, ping.lng]).setOpacity(1);
+        collectorMarker.bindPopup(
+          `🛺 ${ping.collector_name || "Collector"}<br>${ping.tricycle_number || ""}`
+        );
+        const km = BYMap.haversineKm(ping.lat, ping.lng, houseLatLng.lat, houseLatLng.lng);
+        document.getElementById("mapInfo").textContent =
+          `🚀 ${ping.collector_name || "Your collector"} is ${BYMap.fmtDistance(km)} away · ETA ~${BYMap.fmtEta(km)}`;
+        map.fitBounds(L.latLngBounds([ping.lat, ping.lng], [houseLatLng.lat, houseLatLng.lng]).pad(0.35));
+      } catch (_) { /* silent */ }
+    }
+
+    function renderActive(c) {
+      const card = document.getElementById("activeCard");
+      const box = document.getElementById("activeContent");
+      if (!c) { card.style.display = "none"; activeRequest = null; return; }
+      card.style.display = "block";
+      activeRequest = c;
+
+      if (c.status === "collected" && c.confirmed_by_owner === true) {
+        showRateCard(c);
+      }
+
+      const collectorInfo = c.collector_name
+        ? `<p style="margin-top:10px;">🛺 <strong>${c.collector_name}</strong> · ${c.collector_phone}
+             ${c.tricycle_number ? `· Tricycle ${c.tricycle_number} (${c.tricycle_colour})` : ""}</p>`
+        : `<p style="margin-top:10px;color:var(--muted);">Waiting for a collector to accept...</p>`;
+
+      const confirmBtn = c.status === "collected" && c.confirmed_by_owner === null
+        ? `<div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;">
+             <button class="btn btn-primary btn-sm" onclick="confirm(${c.id}, true)">✅ Yes, collected</button>
+             <button class="btn btn-danger btn-sm" onclick="confirm(${c.id}, false)">❌ No problem</button>
+           </div>`
+        : c.status === "collected" && c.confirmed_by_owner === true
+          ? `<p style="margin-top:10px;color:#065F46;font-weight:600;">✅ You confirmed this collection</p>`
+          : c.status === "collected" && c.confirmed_by_owner === false
+            ? `<p style="margin-top:10px;color:#991B1B;font-weight:600;">❌ You reported a problem — admin will follow up</p>`
+            : "";
+
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div>
+            <strong>House ${c.house_number}</strong> · ${c.location}, ${c.region}
+            ${c.landmark ? `<br><small style="color:var(--muted);">${c.landmark}</small>` : ""}
+          </div>
+          <span class="badge ${STATUS_BADGE[c.status]}">${STATUS_LABEL[c.status]}</span>
+        </div>
+        <p style="margin-top:8px;font-size:.85rem;color:var(--muted);">Requested: ${fmtDate(c.request_date)}</p>
+        ${c.accepted_date ? `<p style="font-size:.85rem;color:var(--muted);">Accepted: ${fmtDate(c.accepted_date)}</p>` : ""}
+        ${c.collected_date ? `<p style="font-size:.85rem;color:var(--muted);">Collected: ${fmtDate(c.collected_date)}</p>` : ""}
+        ${collectorInfo}
+        ${confirmBtn}
+      `;
+
+      if (c.status === "on_the_way" && c.request_lat != null) {
+        houseLatLng = { lat: c.request_lat, lng: c.request_lng };
+        document.getElementById("mapWrap").style.display = "block";
+        ensureMap(c.request_lat, c.request_lng);
+        refreshCollectorOnMap();
+      } else {
+        document.getElementById("mapWrap").style.display = "none";
+      }
+    }
+
+    function renderHistory(rows) {
+      const el = document.getElementById("history");
+      if (!rows.length) { el.innerHTML = `<div class="empty">No requests yet.</div>`; return; }
+      el.innerHTML = `
+        <table>
+          <thead><tr><th>Date</th><th>Status</th><th>Collector</th><th>Collected</th></tr></thead>
+          <tbody>
+            ${rows.map(c => `
+              <tr>
+                <td>${fmtDate(c.request_date)}</td>
+                <td><span class="badge ${STATUS_BADGE[c.status]}">${STATUS_LABEL[c.status]}</span></td>
+                <td>${c.collector_name || "-"}</td>
+                <td>${c.collected_date ? fmtDate(c.collected_date) : "-"}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+    }
+
+    window.confirm = async (id, ok) => {
+      try {
+        await apiFetch(`/collections/${id}/confirm`, {
+          method: "POST",
+          body: { confirmed: ok },
+        });
+        showAlert(alertEl, "success", ok ? "Thanks for confirming!" : "Reported to admin.");
+        refresh();
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    };
+
+    async function refresh() {
+      try {
+        const [active, mine] = await Promise.all([
+          cachedApiFetch("/collections/my/active"),
+          cachedApiFetch("/collections/my"),
+        ]);
+        renderActive(active);
+        renderHistory(mine);
+        requestBtn.disabled = !!active;
+        requestBtn.style.opacity = active ? ".5" : "1";
+        if (active && active.status === "on_the_way") refreshCollectorOnMap();
+      } catch (e) { console.error(e); }
+    }
+
+    // ---------- Recurring schedule ----------
+    const selectedDays = new Set();
+
+    function paintDays() {
+      document.querySelectorAll(".day-btn").forEach(b => {
+        if (selectedDays.has(b.dataset.d)) {
+          b.classList.remove("btn-ghost");
+          b.classList.add("btn-primary");
+        } else {
+          b.classList.add("btn-ghost");
+          b.classList.remove("btn-primary");
+        }
+      });
+    }
+
+    document.querySelectorAll(".day-btn").forEach(b => {
+      b.addEventListener("click", () => {
+        const d = b.dataset.d;
+        if (selectedDays.has(d)) selectedDays.delete(d); else selectedDays.add(d);
+        paintDays();
+      });
+    });
+
+    async function loadSchedule() {
+      try {
+        const s = await cachedApiFetch("/schedules/my");
+        if (s && s.days) {
+          s.days.split(",").forEach(d => selectedDays.add(d));
+        }
+        paintDays();
+        document.getElementById("scheduleStatus").textContent = s
+          ? `Current: ${s.days || "none"} · ${s.is_active ? "active" : "paused"}`
+          : "No schedule set";
+      } catch (e) { /* silent */ }
+    }
+
+    document.getElementById("saveSchedule").addEventListener("click", async () => {
+      try {
+        if (selectedDays.size === 0) {
+          showAlert(alertEl, "warn", "Pick at least one day");
+          return;
+        }
+        await apiFetch("/schedules/my", {
+          method: "POST",
+          body: { days: Array.from(selectedDays).join(","), is_active: true },
+        });
+        showAlert(alertEl, "success", "🔁 Schedule saved");
+        loadSchedule();
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    });
+
+    document.getElementById("clearSchedule").addEventListener("click", async () => {
+      try {
+        await apiFetch("/schedules/my", { method: "DELETE" });
+        selectedDays.clear();
+        paintDays();
+        document.getElementById("scheduleStatus").textContent = "No schedule set";
+        showAlert(alertEl, "success", "Schedule removed");
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    });
+
+    // ---------- Load House ----------
+    async function loadHouse() {
+      const el = document.getElementById("house");
+      try {
+        const me = await cachedApiFetch("/auth/me");
+        const h = me.houses && me.houses[0];
+        if (!h) { el.innerHTML = `<div class="empty">No house on file</div>`; return; }
+        el.innerHTML = `
+          <div class="grid-3">
+            <div><strong>House No.</strong><br>${h.house_number}</div>
+            <div><strong>Region</strong><br>${h.region}</div>
+            <div><strong>Location</strong><br>${h.location}</div>
+            <div style="grid-column:1/-1;"><strong>Landmark</strong><br>${h.landmark || "-"}</div>
+          </div>
+          <hr style="margin:20px 0;border:none;border-top:1px solid var(--border);">
+          <p><strong>${me.full_name}</strong> · ${me.phone}</p>
+        `;
+      } catch (e) {
+        el.innerHTML = `<div class="alert alert-error">${e.message}</div>`;
+      }
+    }
+
+    // ---------- Rating / Payment / Report ----------
+    let lastCollected = null;
+    let chosenStars = 0;
+
+    function showRateCard(c) {
+      lastCollected = c;
+      const card = document.getElementById("rateCard");
+      if (!c) { card.style.display = "none"; return; }
+      card.style.display = "block";
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    document.querySelectorAll("#rateStars span").forEach(sp => {
+      sp.addEventListener("click", () => {
+        chosenStars = Number(sp.dataset.s);
+        document.querySelectorAll("#rateStars span").forEach(s => {
+          s.textContent = Number(s.dataset.s) <= chosenStars ? "★" : "☆";
+        });
+      });
+    });
+
+    document.getElementById("submitRating").addEventListener("click", async () => {
+      if (!lastCollected) return;
+      if (!chosenStars) { showAlert(alertEl, "warn", "Pick 1–5 stars first"); return; }
+      try {
+        await apiFetch("/payments/ratings", {
+          method: "POST",
+          body: {
+            collection_id: lastCollected.id,
+            stars: chosenStars,
+            comment: document.getElementById("rateComment").value || null,
+          },
+        });
+        showAlert(alertEl, "success", "⭐ Thanks for rating!");
+        document.getElementById("rateCard").style.display = "none";
+        chosenStars = 0;
+        document.querySelectorAll("#rateStars span").forEach(s => s.textContent = "☆");
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    });
+
+    document.getElementById("payBtn").addEventListener("click", async () => {
+      if (!lastCollected) return;
+      const amount = prompt("Amount (GHS):", "20");
+      if (!amount) return;
+      const method = prompt("Method: cash / momo / card", "cash");
+      if (!method) return;
+      try {
+        await apiFetch("/payments", {
+          method: "POST",
+          body: { collection_id: lastCollected.id, amount: Number(amount), method },
+        });
+        showAlert(alertEl, "success", "💵 Payment recorded. Receipt in history.");
+        refresh();
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    });
+
+    document.getElementById("reportCollectorBtn").addEventListener("click", () => {
+      if (!lastCollected || !lastCollected.collector_id) return;
+      document.getElementById("reportModal").style.display = "block";
+      document.getElementById("reportForm").dataset.reportedId = lastCollected.collector_id;
+      document.getElementById("reportForm").dataset.collectionId = lastCollected.id;
+    });
+
+    window.closeReport = () => {
+      document.getElementById("reportModal").style.display = "none";
+    };
+
+    document.getElementById("reportForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      fd.append("reported_id", e.target.dataset.reportedId);
+      fd.append("collection_id", e.target.dataset.collectionId);
+      try {
+        await apiFetch("/reports", { method: "POST", body: fd });
+        showAlert(alertEl, "success", "🚩 Report sent to admin");
+        window.closeReport();
+      } catch (err) {
+        showAlert(document.getElementById("reportAlert"), "error", err.message);
+      }
+    });
+
+    async function loadPayments() {
+      try {
+        const rows = await cachedApiFetch("/payments/my");
+        const el = document.getElementById("payments");
+        if (!rows.length) { el.innerHTML = `<div class="empty">No payments yet.</div>`; return; }
+        el.innerHTML = `
+          <table>
+            <thead><tr><th>Date</th><th>Amount</th><th>Method</th><th>Receipt</th></tr></thead>
+            <tbody>
+              ${rows.map(p => `
+                <tr>
+                  <td>${fmtDate(p.paid_at)}</td>
+                  <td><strong>GHS ${p.amount.toFixed(2)}</strong></td>
+                  <td>${p.method}</td>
+                  <td><a href="/receipts.html?id=${p.id}" target="_blank">🧾 View</a></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>`;
+      } catch (e) { /* silent */ }
+    }
+
+    // ---------- DELETE ACCOUNT ----------
+    async function loadDeleteStatus() {
+      try {
+        const r = await cachedApiFetch("/account/delete-request/my");
+        const box = document.getElementById("deleteStatus");
+        const btn = document.getElementById("deleteAccountBtn");
+        if (!r) { box.innerHTML = ""; return; }
+        if (r.status === "pending") {
+          box.innerHTML = `<div class="alert alert-warn">⏳ Deletion request pending admin approval (submitted ${fmtDate(r.created_at)})</div>`;
+          btn.disabled = true;
+          btn.textContent = "Request Pending...";
+        } else if (r.status === "rejected") {
+          box.innerHTML = `<div class="alert alert-error">❌ Your delete request was rejected${r.admin_note ? ": " + r.admin_note : ""}</div>`;
+          btn.disabled = false;
+          btn.textContent = "🗑️ Request Account Deletion Again";
+        }
+      } catch (e) { /* silent */ }
+    }
+
+    window.requestDeleteAccount = async () => {
+      const reason = prompt("Why do you want to delete your account? (optional)");
+      if (reason === null) return;
+      if (!confirm("Are you sure? Admin will need to approve. Your account and all records will be deleted.")) return;
+      try {
+        await apiFetch("/account/delete-request", { method: "POST", body: { reason } });
+        showAlert(alertEl, "success", "✅ Request sent. Admin will review it.");
+        loadDeleteStatus();
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    };
+
+    // ---------- Boot ----------
+    loadHouse();
+    refresh();
+    loadSchedule();
+    loadPayments();
+    loadDeleteStatus();
+
+    setInterval(refresh, 8000);
+    setInterval(() => {
+      if (activeRequest && activeRequest.status === "on_the_way") refreshCollectorOnMap();
+    }, 5000);
+  </script>
+</body>
+</html>

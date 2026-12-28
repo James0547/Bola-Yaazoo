@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trip Report — Bola Yaazoo</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/js/map.js"></script>
+  <style>
+    @media print {
+      .no-print { display: none; }
+      body { background: white; }
+    }
+    .report-header { text-align: center; margin-bottom: 20px; }
+    .report-header h1 { color: var(--primary); }
+    .route-map { height: 400px; border-radius: 12px; margin: 20px 0; }
+  </style>
+</head>
+<body>
+  <div class="container" style="max-width:900px;">
+    <div class="no-print" style="text-align:center;padding:14px;">
+      <button class="btn btn-primary" onclick="window.print()">🖨 Print / Save PDF</button>
+      <a class="btn btn-ghost" href="/admin.html">← Back to Admin</a>
+    </div>
+
+    <div id="reportContent"><div class="empty">Loading trip report...</div></div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    const user = requireAuth(["admin", "collector"]);
+    if (!user) throw new Error("Not authenticated");
+
+    const params = new URLSearchParams(location.search);
+    const tripId = params.get("id");
+    const content = document.getElementById("reportContent");
+    let map;
+
+    async function load() {
+      if (!tripId) { content.innerHTML = `<div class="empty">Missing trip id</div>`; return; }
+      try {
+        const t = await apiFetch(`/dump/trips/${tripId}`);
+        renderReport(t);
+      } catch (e) {
+        content.innerHTML = `<div class="alert alert-error">${e.message}</div>`;
+      }
+    }
+
+    function renderReport(t) {
+      const stopsHtml = t.stops.length
+        ? t.stops.map(s => `
+            <tr>
+              <td><strong>${s.stop_order}</strong></td>
+              <td>🏠 ${s.house_number || "?"}</td>
+              <td>${s.location || "-"}, ${s.region || "-"}</td>
+              <td>${s.arrived_at ? fmtDate(s.arrived_at) : "-"}</td>
+              <td>${s.lat && s.lng ? `${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}` : "-"}</td>
+              <td>${s.photo ? `<img src="${s.photo}" style="width:50px;height:50px;object-fit:cover;">` : "-"}</td>
+            </tr>`).join("")
+        : `<tr><td colspan="6" style="text-align:center;color:var(--muted);">No stops recorded</td></tr>`;
+
+      const dumpsHtml = t.dump_logs.length
+        ? t.dump_logs.map(d => `
+            <tr>
+              <td>🗑️ <strong>${d.dump_site_name || "?"}</strong></td>
+              <td>${d.dump_site_location || "-"}, ${d.dump_site_region || "-"}</td>
+              <td>${d.dumped_at ? fmtDate(d.dumped_at) : "-"}</td>
+              <td>${d.note || "-"}</td>
+              <td>${d.photo ? `<a href="${d.photo}" target="_blank"><img src="${d.photo}" style="width:70px;height:70px;object-fit:cover;border-radius:6px;cursor:pointer;"></a>` : "-"}</td>
+            </tr>`).join("")
+        : `<tr><td colspan="5" style="text-align:center;color:var(--muted);">Not yet dumped</td></tr>`;
+
+      content.innerHTML = `
+        <div class="card">
+          <div class="report-header">
+            <h1>🌿 Bola Yaazoo — Trip Report</h1>
+            <p style="color:var(--muted);">Footy Design by BootCode Hub</p>
+          </div>
+
+          <table>
+            <tr><td><strong>Trip #</strong></td><td>${t.id}</td></tr>
+            <tr><td><strong>Collector</strong></td><td>${t.collector_name || "-"}</td></tr>
+            <tr><td><strong>Tricycle</strong></td><td>${t.tricycle_number ? `${t.tricycle_number} (${t.tricycle_colour})` : "-"}</td></tr>
+            <tr><td><strong>Status</strong></td><td><span class="badge badge-${t.status === 'completed' ? 'collected' : 'on-the-way'}">${t.status.toUpperCase()}</span></td></tr>
+            <tr><td><strong>Started</strong></td><td>${fmtDate(t.started_at)}</td></tr>
+            <tr><td><strong>Ended</strong></td><td>${t.ended_at ? fmtDate(t.ended_at) : "-"}</td></tr>
+            <tr><td><strong>Total Houses</strong></td><td>${t.total_houses}</td></tr>
+            <tr><td><strong>Total Distance</strong></td><td>${t.total_distance_km.toFixed(2)} km</td></tr>
+          </table>
+
+          <h2 style="margin-top:24px;">🗺️ Route Map</h2>
+          <div id="routeMap" class="route-map"></div>
+
+          <h2 style="margin-top:24px;">🏠 Collection Stops</h2>
+          <table>
+            <thead><tr><th>#</th><th>House</th><th>Location</th><th>Arrived</th><th>GPS</th><th>Photo</th></tr></thead>
+            <tbody>${stopsHtml}</tbody>
+          </table>
+
+          <h2 style="margin-top:24px;">🗑️ Dump Logs</h2>
+          <table>
+            <thead><tr><th>Dump Site</th><th>Location</th><th>Dumped At</th><th>Note</th><th>Photo</th></tr></thead>
+            <tbody>${dumpsHtml}</tbody>
+          </table>
+
+          <p style="text-align:center;margin-top:30px;color:var(--muted);font-size:.9rem;">
+            Generated ${fmtDate(new Date().toISOString())} · Bola Yaazoo
+          </p>
+        </div>
+      `;
+
+      setTimeout(() => drawRouteMap(t), 50);
+    }
+
+    function drawRouteMap(t) {
+      const points = [];
+      t.stops.forEach(s => { if (s.lat != null && s.lng != null) points.push([s.lat, s.lng]); });
+      t.dump_logs.forEach(d => {
+        if (d.lat != null && d.lng != null) points.push([d.lat, d.lng]);
+        else if (d.dump_site_id) {
+          // fallback: use site coords not in payload; skip
+        }
+      });
+
+      if (!points.length) {
+        document.getElementById("routeMap").innerHTML =
+          `<div class="empty">No GPS coordinates recorded for this trip.</div>`;
+        return;
+      }
+
+      map = BYMap.create("routeMap", points[0], 13);
+
+      // Polyline route
+      L.polyline(points, { color: "#0A7A42", weight: 4, opacity: 0.85 }).addTo(map);
+
+      // Stops (numbered)
+      t.stops.forEach((s, i) => {
+        if (s.lat == null || s.lng == null) return;
+        const icon = L.divIcon({
+          className: "",
+          html: `<div style="background:#0A7A42;color:white;width:26px;height:26px;border-radius:50%;
+                  display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;
+                  border:2px solid white;box-shadow:0 2px 6px rgba(0,0,0,.3);">${s.stop_order}</div>`,
+          iconSize: [26, 26],
+          iconAnchor: [13, 13],
+        });
+        L.marker([s.lat, s.lng], { icon })
+          .addTo(map)
+          .bindPopup(`<strong>Stop ${s.stop_order}</strong><br>House ${s.house_number || "?"}<br>${s.location || ""}`);
+      });
+
+      // Dumps
+      t.dump_logs.forEach(d => {
+        if (d.lat == null || d.lng == null) return;
+        L.marker([d.lat, d.lng], { icon: BYMap.tricycleIcon("yellow") })
+          .addTo(map)
+          .bindPopup(`<strong>🗑️ ${d.dump_site_name || "Dump site"}</strong><br>${fmtDate(d.dumped_at)}`);
+      });
+
+      map.fitBounds(L.latLngBounds(points).pad(0.2));
+    }
+
+    load();
+  </script>
+</body>
+</html>

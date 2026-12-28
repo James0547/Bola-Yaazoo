@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Collector Dashboard — Bola Yaazoo</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/js/map.js"></script>
+  <script src="/js/offline.js"></script>
+</head>
+<body>
+  <div id="navbar" class="navbar"></div>
+
+  <div class="container">
+    <div id="offlineBadge" style="font-weight:700;font-size:.9rem;margin-bottom:12px;"></div>
+    <h1 style="margin-bottom:20px;">Collector Dashboard</h1>
+    <div id="alert"></div>
+
+    <div class="card" style="border-left:4px solid var(--danger);">
+      <h2>Danger Zone</h2>
+      <p style="color:var(--muted);font-size:.9rem;margin-bottom:14px;">
+        Deleting your account is permanent. Admin must approve first. Your tricycle, trips, and records will be removed.
+      </p>
+      <div id="deleteStatus"></div>
+      <button class="btn btn-danger" id="deleteAccountBtn" onclick="requestDeleteAccount()">
+        🗑️ Request Account Deletion
+      </button>
+    </div>
+
+    <div class="card">
+      <h2>Your Profile</h2>
+      <div id="profile"><div class="empty">Loading...</div></div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:16px;">
+        <h2 style="margin:0;">Houses Waiting for You Today</h2>
+        <button class="btn btn-ghost btn-sm" onclick="refreshAll()">🔄 Refresh</button>
+      </div>
+      <div id="waiting"><div class="empty">Loading...</div></div>
+    </div>
+
+    <div class="card">
+      <h2>My Active Job</h2>
+      <div id="mine"><div class="empty">No active job.</div></div>
+      <div id="mapWrap" style="display:none;margin-top:16px;">
+        <div id="map" style="height:340px;border-radius:12px;"></div>
+        <div id="mapInfo" style="margin-top:10px;font-size:.9rem;color:var(--muted);"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🚛 My Trip & Dump</h2>
+      <div id="tripBox"><div class="empty">No active trip.</div></div>
+      <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;">
+        <button id="startTripBtn" class="btn btn-primary btn-sm" onclick="startTrip()">🚀 Start Trip</button>
+        <button id="dumpBtn" class="btn btn-accent btn-sm" onclick="openDumpForm()" style="display:none;">🗑️ Dump Load</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Completed</h2>
+      <div id="done"><div class="empty">Nothing completed yet.</div></div>
+    </div>
+  </div>
+
+  <!-- Dump modal -->
+  <div id="dumpModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100;padding:20px;overflow:auto;">
+    <div class="card" style="max-width:520px;margin:60px auto;">
+      <h2>🗑️ Dump Refuse</h2>
+      <div id="dumpAlert"></div>
+      <form id="dumpForm" enctype="multipart/form-data">
+        <div class="form-group" style="margin-bottom:12px;">
+          <label>Dump Site *</label>
+          <select name="dump_site_id" id="dumpSiteSelect" required></select>
+        </div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label>Note (optional)</label>
+          <textarea name="note" rows="2" placeholder="e.g. Full load of household waste"></textarea>
+        </div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label>Photo proof *</label>
+          <input type="file" name="photo" accept="image/*" capture="environment" required>
+        </div>
+        <div style="display:flex;gap:10px;">
+          <button type="submit" class="btn btn-accent btn-sm">🗑️ Confirm Dump</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="closeDump()">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="footer">Design by <strong>BootCode Hub</strong></div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    const user = requireAuth(["collector"]);
+    if (user) renderNavbar(user);
+
+    const alertEl = document.getElementById("alert");
+    let myPos = null;
+    let map = null;
+    let myMarker = null;
+    let houseMarker = null;
+    let activeJob = null;
+
+    // ---------- GPS ----------
+    function startGps() {
+      if (!navigator.geolocation) {
+        showAlert(alertEl, "warn", "GPS not available in this browser");
+        return;
+      }
+      navigator.geolocation.watchPosition(
+        async (p) => {
+          myPos = { lat: p.coords.latitude, lng: p.coords.longitude };
+          updateMapMyPos();
+          try {
+            await apiFetch("/tracking/ping", { method: "POST", body: myPos });
+          } catch (_) { /* offline — will retry next tick */ }
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 8000, timeout: 10000 }
+      );
+    }
+
+    // ---------- Map ----------
+    function ensureMap() {
+      if (map) return;
+      map = BYMap.create("map", myPos ? [myPos.lat, myPos.lng] : [5.6037, -0.1870], 14);
+    }
+
+    function updateMapMyPos() {
+      if (!map || !myPos) return;
+      if (!myMarker) {
+        myMarker = L.marker([myPos.lat, myPos.lng], { icon: BYMap.tricycleIcon() })
+          .addTo(map).bindPopup("You are here");
+      } else {
+        myMarker.setLatLng([myPos.lat, myPos.lng]);
+      }
+    }
+
+    function renderActiveMap(c) {
+      const wrap = document.getElementById("mapWrap");
+      const info = document.getElementById("mapInfo");
+      if (!c) { wrap.style.display = "none"; return; }
+      wrap.style.display = "block";
+      ensureMap();
+
+      const hLat = c.request_lat;
+      const hLng = c.request_lng;
+      if (hLat == null || hLng == null) {
+        info.textContent = "House has no GPS coordinates. Ask owner to enable location.";
+        return;
+      }
+
+      if (houseMarker) map.removeLayer(houseMarker);
+      houseMarker = L.marker([hLat, hLng], { icon: BYMap.houseIcon() })
+        .addTo(map).bindPopup(`House ${c.house_number}`);
+
+      if (myPos) {
+        const km = BYMap.haversineKm(myPos.lat, myPos.lng, hLat, hLng);
+        info.innerHTML = `📍 House ${c.house_number} · ${BYMap.fmtDistance(km)} away · ETA ~${BYMap.fmtEta(km)}`;
+        map.fitBounds(L.latLngBounds([myPos.lat, myPos.lng], [hLat, hLng]).pad(0.35));
+      } else {
+        info.textContent = "Waiting for your GPS...";
+        map.setView([hLat, hLng], 15);
+      }
+    }
+
+    window.openNavigation = (lat, lng) => {
+      if (lat == null || lng == null) { alert("No coordinates for this house"); return; }
+      const url = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+      window.open(url, "_blank");
+    };
+
+    // ---------- Actions ----------
+    window.accept = async (id) => {
+      try {
+        await apiFetch(`/collections/${id}/accept`, { method: "POST" });
+        showAlert(alertEl, "success", "✅ Accepted — go collect the bola!");
+        refreshAll();
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    };
+
+    window.collected = async (id) => {
+      try {
+        const result = await smartPost(`/collections/${id}/collected`);
+        if (result === null) {
+          showAlert(alertEl, "warn", "📴 Offline — saved. Will sync when you're back online.");
+        } else {
+          showAlert(alertEl, "success", "✅ Marked as collected!");
+        }
+        refreshAll();
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    };
+
+    window.reportOwner = async (collectionId) => {
+      const phone = prompt("Enter the house owner's phone number:");
+      if (!phone) return;
+      const type = prompt("Reason: refused_pay / no_bola / rude / wrong_location", "refused_pay");
+      const reason = prompt("Describe what happened:");
+      if (!type || !reason) return;
+      try {
+        const target = await apiFetch("/auth/lookup?phone=" + encodeURIComponent(phone));
+        const fd = new FormData();
+        fd.append("reported_id", target.id);
+        if (collectionId) fd.append("collection_id", collectionId);
+        fd.append("type", type);
+        fd.append("reason", reason);
+        await apiFetch("/reports", { method: "POST", body: fd });
+        showAlert(alertEl, "success", "🚩 Report sent to admin");
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    };
+
+    // ---------- Render ----------
+    function renderWaiting(rows) {
+      const el = document.getElementById("waiting");
+      if (!rows.length) {
+        el.innerHTML = `<div class="empty">No houses waiting right now.</div>`;
+        return;
+      }
+      el.innerHTML = rows.map(c => `
+        <div class="card" style="box-shadow:none;border:1px solid var(--border);padding:16px;margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:1.05rem;">House ${c.house_number}</strong>
+              <span class="badge badge-waiting" style="margin-left:8px;">WAITING</span>
+              <p style="color:var(--muted);margin-top:4px;">
+                ${c.location}, ${c.region}${c.landmark ? " · " + c.landmark : ""}
+              </p>
+              <p style="color:var(--muted);font-size:.85rem;">
+                👤 ${c.owner_name || "-"} · 📞 ${c.owner_phone || "-"}
+                ${c.distance_km != null ? ` · 📍 ${BYMap.fmtDistance(c.distance_km)}` : ""}
+              </p>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <button class="btn btn-primary btn-sm" onclick="accept(${c.id})">Accept</button>
+              ${c.request_lat != null ? `<button class="btn btn-ghost btn-sm" onclick="openNavigation(${c.request_lat}, ${c.request_lng})">Navigate</button>` : ""}
+            </div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function renderMine(rows) {
+      const el = document.getElementById("mine");
+      const active = rows.filter(c => c.status === "on_the_way");
+      if (!active.length) {
+        el.innerHTML = `<div class="empty">No active job.</div>`;
+        activeJob = null;
+        document.getElementById("mapWrap").style.display = "none";
+        return;
+      }
+      activeJob = active[0];
+      const c = activeJob;
+      el.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+          <div>
+            <strong style="font-size:1.05rem;">House ${c.house_number}</strong>
+            <span class="badge badge-on-the-way" style="margin-left:8px;">ON THE WAY</span>
+            <p style="color:var(--muted);margin-top:4px;">
+              ${c.location}, ${c.region}${c.landmark ? " · " + c.landmark : ""}
+            </p>
+            <p style="color:var(--muted);font-size:.85rem;">
+              👤 ${c.owner_name || "-"} · 📞 ${c.owner_phone || "-"}
+            </p>
+            <p style="color:var(--muted);font-size:.85rem;">
+              Accepted: ${fmtDate(c.accepted_date)}
+            </p>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <button class="btn btn-accent btn-sm" onclick="collected(${c.id})">✅ Collected</button>
+            ${c.request_lat != null ? `<button class="btn btn-ghost btn-sm" onclick="openNavigation(${c.request_lat}, ${c.request_lng})">Navigate</button>` : ""}
+            <button class="btn btn-danger btn-sm" onclick="reportOwner(${c.id})">🚩 Report owner</button>
+          </div>
+        </div>
+      `;
+      renderActiveMap(c);
+    }
+
+    function renderDone(rows) {
+      const el = document.getElementById("done");
+      const done = rows.filter(c => c.status === "collected" || c.status === "missed");
+      if (!done.length) { el.innerHTML = `<div class="empty">Nothing completed yet.</div>`; return; }
+      el.innerHTML = `
+        <table>
+          <thead><tr><th>House</th><th>Status</th><th>Collected</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${done.map(c => `
+              <tr>
+                <td>House ${c.house_number} · ${c.location}</td>
+                <td><span class="badge ${c.status === "collected" ? "badge-collected" : "badge-missed"}">${c.status.toUpperCase()}</span></td>
+                <td>${c.collected_date ? fmtDate(c.collected_date) : "-"}</td>
+                <td><button class="btn btn-danger btn-sm" onclick="reportOwner(${c.id})">🚩 Report</button></td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      `;
+    }
+
+    // ---------- refreshAll (uses cachedApiFetch for offline support) ----------
+    async function refreshAll() {
+      try {
+        const q = myPos ? `?lat=${myPos.lat}&lng=${myPos.lng}` : "";
+        const [waiting, mine] = await Promise.all([
+          cachedApiFetch("/collections/waiting" + q),
+          cachedApiFetch("/collections/mine"),
+        ]);
+        renderWaiting(waiting);
+        renderMine(mine);
+        renderDone(mine);
+      } catch (e) { console.error(e); }
+    }
+
+    async function loadProfile() {
+      const el = document.getElementById("profile");
+      try {
+        const me = await cachedApiFetch("/auth/me");
+        const c = me.collector_profile;
+
+        let ratingHtml = "";
+        try {
+          const stats = await cachedApiFetch(`/payments/ratings/collector/${user.id}`);
+          ratingHtml = `
+            <p style="margin-top:8px;">
+              ⭐ <strong>${stats.average_stars.toFixed(1)}</strong>
+              (${stats.total_ratings} ratings) · ${stats.total_collections} collected
+            </p>
+          `;
+        } catch (_) { /* silent */ }
+
+        el.innerHTML = `
+          <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;">
+            <img src="${me.photo || 'https://via.placeholder.com/80?text=' + encodeURIComponent(me.full_name[0])}"
+                 class="avatar avatar-lg" alt="">
+            <div style="flex:1;">
+              <h3 style="margin:0;">${me.full_name}</h3>
+              <p style="color:var(--muted);margin:4px 0;">${me.phone} · ${me.region || "-"} · ${me.location || "-"}</p>
+              <p style="margin:4px 0;"><span class="badge badge-approved">${me.is_approved ? "Approved" : "Pending"}</span></p>
+              ${ratingHtml}
+            </div>
+            ${c && c.tricycle_photo ? `<img src="${c.tricycle_photo}" class="avatar avatar-lg" alt="">` : ""}
+          </div>
+          ${c ? `
+            <hr style="margin:20px 0;border:none;border-top:1px solid var(--border);">
+            <div class="grid-3">
+              <div><strong>Tricycle No.</strong><br>${c.tricycle_number}</div>
+              <div><strong>Colour</strong><br>${c.tricycle_colour}</div>
+              <div><strong>Plate No.</strong><br>${c.tricycle_plate || "-"}</div>
+            </div>
+          ` : ""}
+        `;
+      } catch (e) {
+        el.innerHTML = `<div class="alert alert-error">${e.message}</div>`;
+      }
+    }
+
+    // ---------- TRIP & DUMP ----------
+    let activeTrip = null;
+
+    async function loadTrip() {
+      try {
+        activeTrip = await cachedApiFetch("/dump/trips/active");
+        const box = document.getElementById("tripBox");
+        const startBtn = document.getElementById("startTripBtn");
+        const dumpBtn = document.getElementById("dumpBtn");
+
+        if (!activeTrip) {
+          box.innerHTML = `<div class="empty">No active trip. Click "Start Trip" before collecting.</div>`;
+          startBtn.style.display = "inline-block";
+          dumpBtn.style.display = "none";
+          return;
+        }
+
+        startBtn.style.display = "none";
+        dumpBtn.style.display = activeTrip.total_houses > 0 ? "inline-block" : "none";
+
+        box.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px;">
+            <div>
+              <strong>Trip #${activeTrip.id}</strong>
+              <span class="badge badge-on-the-way" style="margin-left:8px;">${activeTrip.status.toUpperCase()}</span>
+              <p style="color:var(--muted);font-size:.9rem;margin-top:6px;">
+                🕐 Started: ${fmtDate(activeTrip.started_at)} ·
+                🏠 ${activeTrip.total_houses} houses ·
+                📏 ${activeTrip.total_distance_km.toFixed(2)} km
+              </p>
+            </div>
+          </div>
+          ${activeTrip.stops.length ? `
+            <h3 style="margin-top:14px;">Route</h3>
+            <ol style="padding-left:20px;">
+              ${activeTrip.stops.map(s => `
+                <li style="margin-bottom:4px;">
+                  🏠 <strong>House ${s.house_number || "?"}</strong>
+                  <span style="color:var(--muted);">· ${s.location || ""}, ${s.region || ""}</span>
+                  <small style="color:var(--muted);"> (${fmtDate(s.arrived_at)})</small>
+                </li>`).join("")}
+            </ol>` : `<p style="color:var(--muted);font-size:.85rem;margin-top:10px;">No stops yet — accept a house to add the first stop.</p>`}
+        `;
+      } catch (e) { console.error(e); }
+    }
+
+    window.startTrip = async () => {
+      try {
+        await apiFetch("/dump/trips/start", { method: "POST" });
+        showAlert(alertEl, "success", "🚀 Trip started!");
+        loadTrip();
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    };
+
+    window.openDumpForm = async () => {
+      if (!activeTrip) return;
+      const sites = await cachedApiFetch("/dump/sites");
+      if (!sites.length) {
+        showAlert(alertEl, "warn", "No dump sites registered yet. Ask admin.");
+        return;
+      }
+      const sel = document.getElementById("dumpSiteSelect");
+      sel.innerHTML = sites.map(s =>
+        `<option value="${s.id}">${s.name} — ${s.location}, ${s.region}</option>`
+      ).join("");
+      document.getElementById("dumpModal").style.display = "block";
+    };
+
+    window.closeDump = () => {
+      document.getElementById("dumpModal").style.display = "none";
+    };
+
+    document.getElementById("dumpForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!activeTrip) return;
+      const fd = new FormData(e.target);
+      if (myPos) {
+        fd.append("lat", myPos.lat);
+        fd.append("lng", myPos.lng);
+      }
+      try {
+        await apiFetch(`/dump/trips/${activeTrip.id}/dump`, { method: "POST", body: fd });
+        showAlert(alertEl, "success", "✅ Load dumped and trip completed!");
+        window.closeDump();
+        loadTrip();
+        refreshAll();
+      } catch (err) {
+        showAlert(document.getElementById("dumpAlert"), "error", err.message);
+      }
+    });
+
+    // ---------- DELETE ACCOUNT ----------
+    async function loadDeleteStatus() {
+      try {
+        const r = await cachedApiFetch("/account/delete-request/my");
+        const box = document.getElementById("deleteStatus");
+        const btn = document.getElementById("deleteAccountBtn");
+        if (!r) { box.innerHTML = ""; return; }
+        if (r.status === "pending") {
+          box.innerHTML = `<div class="alert alert-warn">⏳ Deletion request pending admin approval (submitted ${fmtDate(r.created_at)})</div>`;
+          btn.disabled = true;
+          btn.textContent = "Request Pending...";
+        } else if (r.status === "rejected") {
+          box.innerHTML = `<div class="alert alert-error">❌ Your delete request was rejected${r.admin_note ? ": " + r.admin_note : ""}</div>`;
+          btn.disabled = false;
+          btn.textContent = "🗑️ Request Account Deletion Again";
+        }
+      } catch (e) { /* silent */ }
+    }
+
+    window.requestDeleteAccount = async () => {
+      const reason = prompt("Why do you want to delete your account? (optional)");
+      if (reason === null) return;
+      if (!confirm("Are you sure? Admin will need to approve. Your account and all records will be deleted.")) return;
+      try {
+        await apiFetch("/account/delete-request", { method: "POST", body: { reason } });
+        showAlert(alertEl, "success", "✅ Request sent. Admin will review it.");
+        loadDeleteStatus();
+      } catch (e) { showAlert(alertEl, "error", e.message); }
+    };
+
+    // ---------- Boot ----------
+    startGps();
+    loadProfile();
+    refreshAll();
+    loadTrip();
+    loadDeleteStatus();
+
+    setInterval(refreshAll, 8000);
+    setInterval(loadTrip, 8000);
+    setInterval(() => {
+      if (myPos) apiFetch("/tracking/ping", { method: "POST", body: myPos }).catch(() => {});
+    }, 10000);
+  </script>
+</body>
+</html>

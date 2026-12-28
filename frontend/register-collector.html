@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Collector Sign Up — Bola Yaazoo</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <section class="hero">
+    <span class="brand-mark">REFUSE COLLECTOR</span>
+    <h1>Sign Up Your Tricycle</h1>
+    <p class="slogan">Join the Bola Yaazoo team</p>
+  </section>
+
+  <div class="container" style="max-width:820px;">
+    <div class="card">
+      <h2>Collector Registration</h2>
+      <div id="alert"></div>
+      <form id="regForm" enctype="multipart/form-data">
+        <h3>Personal Info</h3>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Full Name *</label>
+            <input name="full_name" required />
+          </div>
+          <div class="form-group">
+            <label>Phone Number *</label>
+            <input name="phone" placeholder="024xxxxxxx" required />
+          </div>
+          <div class="form-group">
+            <label>Password *</label>
+            <input name="password" type="password" minlength="6" required />
+          </div>
+          <div class="form-group">
+            <label>Ghana Card No. *</label>
+            <input name="ghana_card" placeholder="GHA-XXXXXXXXX-X" required />
+          </div>
+          <div class="form-group">
+            <label>Region *</label>
+            <select name="region" id="region" required></select>
+          </div>
+          <div class="form-group">
+            <label>Location / Town *</label>
+            <input name="location" required />
+          </div>
+          <div class="form-group full">
+            <label>Your Photo (optional)</label>
+            <input type="file" name="photo" accept="image/*" />
+          </div>
+        </div>
+
+        <h3 style="margin-top:24px;">Tricycle Info</h3>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Tricycle Number *</label>
+            <input name="tricycle_number" placeholder="e.g. T-001" required />
+          </div>
+          <div class="form-group">
+            <label>Tricycle Colour *</label>
+            <input name="tricycle_colour" placeholder="e.g. Yellow" required />
+          </div>
+          <div class="form-group">
+            <label>Plate No. (optional)</label>
+            <input name="tricycle_plate" placeholder="e.g. GW 1234-22" />
+          </div>
+          <div class="form-group">
+            <label>Tricycle Photo (optional)</label>
+            <input type="file" name="tricycle_photo" accept="image/*" />
+          </div>
+        </div>
+
+        <button class="btn btn-primary btn-block" style="margin-top:20px;" type="submit">
+          Create Account
+        </button>
+      </form>
+      <p style="text-align:center;margin-top:16px;font-size:.9rem;color:var(--muted);">
+        Already have an account? <a href="/login.html">Login</a>
+      </p>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    const REGIONS = ["Greater Accra","Ashanti","Western","Western North","Central","Eastern","Volta","Oti","Northern","Savannah","North East","Upper East","Upper West","Bono","Bono East","Ahafo"];
+    const regionSel = document.getElementById("region");
+    REGIONS.forEach(r => {
+      const o = document.createElement("option");
+      o.value = r; o.textContent = r;
+      regionSel.appendChild(o);
+    });
+
+    const form = document.getElementById("regForm");
+    const alertEl = document.getElementById("alert");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showAlert(alertEl, "info", "Submitting...");
+      const fd = new FormData(form);
+      try {
+        await apiFetch("/auth/register/collector", { method: "POST", body: fd });
+        showAlert(alertEl, "success", "✅ Registered! Wait for admin approval. Redirecting to login...");
+        setTimeout(() => window.location.href = "/login.html", 2000);
+      } catch (err) {
+        showAlert(alertEl, "error", err.message);
+      }
+    });
+  </script>
+</body>
+</html>
